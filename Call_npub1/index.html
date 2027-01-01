@@ -38,6 +38,7 @@
 <button id="btnStart" disabled>スタート（マイクON）</button>
 <button id="btnStop" disabled>やめる</button>
 <button id="btnPost" disabled>結果をnostrに投稿</button>
+<button id="btnPass" style="display:none;background:#b45309">パス！</button>
 
 <div id="result"></div>
 <p class="small">音声認識: chibi-asr-v2（ブラウザ内で動作、音声はサーバーに送られません）。初回はモデル約30MBの読み込みがあります。マイクはHTTPSまたはlocalhostで使えます。</p>
@@ -125,7 +126,7 @@ function parseHeard(text){
 // ---------- ゲーム状態 ----------
 let npub="", pos=0, mistakes=0, startTime=0, prefixTime=0, endTime=0;
 let playing=false, recognizer=null, stream=null, audioCtx=null, micStream=null, processor=null;
-let heardChars="", resultText="";
+let heardChars="", resultText="", mistakesAtPos=0, stuckSince=0, passTimer=null;
 
 const $=id=>document.getElementById(id);
 function setStatus(t){ $("status").textContent=t; }
@@ -195,7 +196,7 @@ async function startGame(){
     setStatus("開始できません: "+e.message);
     $("btnStart").disabled=false; return;
   }
-  pos=0; mistakes=0; judged=[]; heardChars=""; prefixTime=0; endTime=0;
+  pos=0; mistakes=0; judged=[]; heardChars=""; prefixTime=0; endTime=0; mistakesAtPos=0; stuckSince=performance.now(); $("btnPass").style.display="none";
   $("heard").textContent=""; $("result").style.display="none"; $("btnPost").disabled=true;
   const words=[...new Set(Object.values(READINGS).flat().filter(r=>r.length>1))];
   stream=recognizer.stream({beam:8, words, fillers:false});
@@ -216,6 +217,8 @@ async function startGame(){
   };
   src.connect(processor); processor.connect(audioCtx.destination);
   playing=true;
+  clearInterval(passTimer);
+  passTimer=setInterval(()=>{ if(playing && pos<npub.length && performance.now()-stuckSince>=10000) showPass(); },500);
   $("btnStop").disabled=false;
   setStatus("マイクON。「えぬぱぶいち」からどうぞ（最初の声で計測開始）");
   render();
@@ -224,6 +227,7 @@ async function startGame(){
 function onHeard(text){
   if(!playing) return;
   $("heard").textContent=text;
+  if($("btnPass").style.display!=="none" && /ぱす|パス|pass/i.test(text)){ doPass(); return; }
   const chars=parseHeard(text);
   // 途中テキストは伸びたり変わったりするので、確定分だけ進める:
   // 前回より長くなった分を新しい入力として扱う
@@ -236,17 +240,35 @@ function onHeard(text){
 
 function judge(ch){
   if(pos>=npub.length) return;
-  const ok = ch===npub[pos];
+  if(ch!==npub[pos]){
+    mistakes++; mistakesAtPos++;
+    setStatus(`「${ch}」に聞こえました。次は「${npub[pos]}」（${READINGS[npub[pos]][0]}）です`);
+    if(mistakesAtPos>=10) showPass();
+    return;
+  }
+  advance(true);
+}
+function advance(ok){
   judged[pos]=ok;
-  if(!ok) mistakes++;
-  pos++;
+  pos++; mistakesAtPos=0; stuckSince=performance.now();
+  $("btnPass").style.display="none";
   if(pos===5) prefixTime=performance.now();
   render();
   if(pos>=npub.length) finish();
 }
+function showPass(){
+  if(pos<npub.length) $("btnPass").style.display="";
+}
+function doPass(){
+  if(!playing || pos>=npub.length) return;
+  setStatus(`パスしました。「${npub[pos]}」でした`);
+  advance(false);
+}
 
 function stopAudio(){
   playing=false;
+  clearInterval(passTimer);
+  $("btnPass").style.display="none";
   if(processor) processor.disconnect();
   if(audioCtx) audioCtx.close();
   if(micStream) micStream.getTracks().forEach(t=>t.stop());
@@ -285,6 +307,7 @@ function finish(){
 function onHeardFinal(text){ if(text) $("heard").textContent=text; }
 
 $("btnStart").onclick=startGame;
+$("btnPass").onclick=doPass;
 $("btnStop").onclick=()=>{ stopAudio(); setStatus("中断しました"); };
 
 // ---------- nostr投稿 (NIP-07 + relay) ----------
