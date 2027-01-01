@@ -12,7 +12,8 @@
   input{width:100%;padding:.6em;border-radius:8px;border:1px solid #555;background:#222;color:#eee;box-sizing:border-box}
   #npub{font-family:monospace;font-size:1.25rem;word-break:break-all;background:#1c1c1c;padding:14px;border-radius:10px;min-height:3em}
   #npub .done{color:#4ade80}
-  #npub .bad{color:#f87171;text-decoration:line-through}
+  #npub .bad{color:#9ca3af;text-decoration:line-through}
+  #npub .cur.miss{background:#ea580c}
   #npub .cur{background:#7c3aed;color:#fff;border-radius:4px;padding:0 2px}
   #hint{font-size:1.4rem;text-align:center;margin:10px 0}
   #status{color:#fbbf24;min-height:1.6em}
@@ -29,6 +30,7 @@
 <button id="btnDemo">お試しnpubで遊ぶ</button>
 <p><input id="manual" placeholder="npub1... を貼ってもOK"></p>
 <button id="btnManual">貼ったnpubを使う</button>
+<button id="btnStop" disabled style="background:#374151">止める</button>
 
 <div id="npub">（npub未取得）</div>
 <div id="hint"></div>
@@ -36,9 +38,8 @@
 <p>聞き取り: <span id="heard"></span></p>
 
 <button id="btnStart" disabled>スタート（マイクON）</button>
-<button id="btnStop" disabled>やめる</button>
-<button id="btnPost" disabled>結果をnostrに投稿</button>
 <button id="btnPass" style="display:none;background:#b45309">パス！</button>
+<button id="btnPost" disabled>結果をnostrに投稿</button>
 
 <div id="result"></div>
 <p class="small">音声認識: chibi-asr-v2（ブラウザ内で動作、音声はサーバーに送られません）。初回はモデル約30MBの読み込みがあります。マイクはHTTPSまたはlocalhostで使えます。</p>
@@ -136,7 +137,7 @@ function render(){
   if(!npub){ $("npub").textContent="（npub未取得）"; $("hint").textContent=""; return; }
   let html="";
   for(let i=0;i<npub.length;i++){
-    const cls = i<pos ? (judged[i]?"done":"bad") : (i===pos?"cur":"");
+    const cls = i<pos ? (judged[i]?"done":"bad") : (i===pos ? (mistakesAtPos>0?"cur miss":"cur") : "");
     html+=`<span class="${cls}">${npub[i]}</span>`;
   }
   $("npub").innerHTML=html;
@@ -243,6 +244,7 @@ function judge(ch){
     mistakes++; mistakesAtPos++;
     setStatus(`「${ch}」に聞こえました。次は「${npub[pos]}」（${READINGS[npub[pos]][0]}）です`);
     if(mistakesAtPos>=10) showPass();
+    render();
     return;
   }
   advance(true);
