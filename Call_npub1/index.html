@@ -24,10 +24,12 @@
 </head>
 <body>
 <h1>npub全部言えるかなゲーム</h1>
-<p>自分のnpubを、最初から最後まで声に出して読み上げよう。速さと正確さで評価します。</p>
+<p>自分のnpubを、最初から最後まで声に出して読み上げよう。速さと正確さで評価します。「えぬぱぶいち」から必ず発声してください（nsecは叫ばないでね）。</p>
 
 <button id="btnNip07">NIP-07でnpub取得</button>
 <button id="btnDemo">お試しnpubで遊ぶ</button>
+<p><input id="bunker" placeholder="bunker://... （スマホ署名 NIP-46）"></p>
+<button id="btnBunker">スマホ署名でログイン</button>
 <p><input id="manual" placeholder="npub1... を貼ってもOK"></p>
 <button id="btnManual">貼ったnpubを使う</button>
 <button id="btnStop" disabled style="background:#374151">止める</button>
@@ -47,6 +49,8 @@
 
 <script type="module">
 import { load } from "https://cdn.jsdelivr.net/npm/chibi-runtime@0.8.0/js/asr-v2.mjs";
+import { generateSecretKey } from "https://esm.sh/nostr-tools@2.25.2/pure";
+import { BunkerSigner, parseBunkerInput } from "https://esm.sh/nostr-tools@2.25.2/nip46";
 
 // ---------- bech32 (npub encode) ----------
 const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -129,7 +133,7 @@ function parseHeard(text){
 // ---------- ゲーム状態 ----------
 let npub="", pos=0, mistakes=0, startTime=0, prefixTime=0, endTime=0;
 let playing=false, recognizer=null, stream=null, audioCtx=null, micStream=null, processor=null;
-let heardChars="", resultText="", mistakesAtPos=0, stuckSince=0, passTimer=null, timerInt=null;
+let heardChars="", resultText="", mistakesAtPos=0, stuckSince=0, passTimer=null, timerInt=null, bunkerSigner=null;
 
 const $=id=>document.getElementById(id);
 function setStatus(t){ $("status").textContent=t; }
@@ -170,6 +174,20 @@ $("btnNip07").onclick=async()=>{
 };
 $("btnDemo").onclick=()=>setNpub("npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".slice(0,63));
 $("btnManual").onclick=()=>setNpub($("manual").value);
+$("btnBunker").onclick=async()=>{
+  const uri=$("bunker").value.trim();
+  if(!uri.startsWith("bunker://")){ setStatus("bunker:// で始まる文字列を貼ってください"); return; }
+  try{
+    setStatus("スマホ署名に接続中…（スマホ側で承認してください）");
+    const bp=await parseBunkerInput(uri);
+    if(!bp) throw new Error("bunker URIを解釈できません");
+    bunkerSigner=BunkerSigner.fromBunker(generateSecretKey(), bp);
+    await bunkerSigner.connect();
+    const hex=await bunkerSigner.getPublicKey();
+    setNpub(npubFromHex(hex));
+    setStatus("スマホ署名でログインしました");
+  }catch(e){ bunkerSigner=null; setStatus("スマホ署名ログイン失敗: "+e.message); }
+};
 
 // ---------- 音声入力 ----------
 function downsample(input, inRate, outRate){
@@ -288,13 +306,12 @@ function finish(){
   else if(acc>=0.9){ rank="B"; comment="ほぼ全部言えた！"; }
   else if(acc>=0.7){ rank="C"; comment="だいぶ言えた！"; }
   else { rank="D"; comment="npubは手強い…"; }
-  const bonus = (prefixSec>0 && prefixSec<=1.0) ? "「えぬぱぶいち」1秒切りボーナス！" : "";
   resultText=
 `npub全部言えるかなゲーム 結果
 ランク: ${rank}（${comment}）
 タイム: ${sec.toFixed(2)}秒
 正確さ: ${correct}/${npub.length}文字（間違い${mistakes}）
-「えぬぱぶいち」: ${prefixSec?prefixSec.toFixed(2)+"秒":"-"} ${bonus}
+「えぬぱぶいち」: ${prefixSec?prefixSec.toFixed(2)+"秒":"-"}
 #npub全部言えるかな\nhttps://howto-nostr.info/Call_npub1/index.html`;
   $("result").textContent=resultText;
   $("result").style.display="block";
@@ -310,10 +327,11 @@ $("btnStop").onclick=()=>{ stopAudio(); setStatus("中断しました"); };
 
 // ---------- nostr投稿 (NIP-07 + relay) ----------
 $("btnPost").onclick=async()=>{
-  if(!window.nostr){ setStatus("投稿にはNIP-07拡張が必要です"); return; }
+  if(!bunkerSigner && !window.nostr){ setStatus("投稿にはNIP-07拡張かスマホ署名ログインが必要です"); return; }
   try{
-    const pubkey=await window.nostr.getPublicKey();
-    const event=await window.nostr.signEvent({
+    const signer=bunkerSigner||window.nostr;
+    const pubkey=await signer.getPublicKey();
+    const event=await signer.signEvent({
       kind:1, pubkey, created_at:Math.floor(Date.now()/1000),
       tags:[["t","npub全部言えるかな"]], content:resultText,
     });
