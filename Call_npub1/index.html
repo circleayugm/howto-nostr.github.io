@@ -186,7 +186,7 @@ $("btnQr").onclick=async()=>{
     const secret=[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join("");
     const uri=createNostrConnectURI({
       clientPubkey:getPublicKey(local),
-      relays:["wss://relay.damus.io","wss://nos.lol"],
+      relays:["wss://relay.nip46.com","wss://nrs.primal.net","wss://bucket.coracle.social"],
       secret, name:"npub全部言えるかなゲーム",
       url:"https://howto-nostr.info/Call_npub1/index.html",
       perms:["sign_event:1"],
@@ -198,8 +198,10 @@ $("btnQr").onclick=async()=>{
     for(let r=0;r<n;r++) for(let c=0;c<n;c++) if(qr.isDark(r,c)) ctx.fillRect(c*cell,r*cell,cell,cell);
     $("qrUri").textContent=uri;
     $("qrBox").style.display="block";
-    setStatus("QRをスマホの署名アプリで読み取って承認してください");
-    bunkerSigner=await BunkerSigner.fromURI(local, uri, {}, 180000);
+    let waited=0;
+    const waitInt=setInterval(()=>{ waited+=5; setStatus(`QRをスマホの署名アプリで読み取って承認してください（待機中 ${waited}秒）`); },5000);
+    setStatus("QRをスマホの署名アプリで読み取って承認してください（待機中 0秒）");
+    try{ bunkerSigner=await BunkerSigner.fromURI(local, uri, {}, 180000); } finally { clearInterval(waitInt); }
     const hex=await bunkerSigner.getPublicKey();
     $("qrBox").style.display="none";
     setNpub(npubFromHex(hex));
