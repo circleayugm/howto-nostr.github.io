@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>npub全部言えるかなゲーム</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#111;color:#eee;max-width:760px;margin:0 auto;padding:20px;line-height:1.6}
+  h1{font-size:1.5rem}
+  button{font-size:1rem;padding:.6em 1.2em;margin:.3em .3em .3em 0;border-radius:8px;border:0;background:#7c3aed;color:#fff;cursor:pointer}
+  button:disabled{background:#444;cursor:default}
+  input{width:100%;padding:.6em;border-radius:8px;border:1px solid #555;background:#222;color:#eee;box-sizing:border-box}
+  #npub{font-family:monospace;font-size:1.25rem;word-break:break-all;background:#1c1c1c;padding:14px;border-radius:10px;min-height:3em}
+  #npub .done{color:#4ade80}
+  #npub .bad{color:#f87171;text-decoration:line-through}
+  #npub .cur{background:#7c3aed;color:#fff;border-radius:4px;padding:0 2px}
+  #hint{font-size:1.4rem;text-align:center;margin:10px 0}
+  #status{color:#fbbf24;min-height:1.6em}
+  #heard{color:#93c5fd;min-height:1.6em;word-break:break-all}
+  #result{white-space:pre-wrap;background:#1c1c1c;padding:14px;border-radius:10px;display:none}
+  .small{color:#aaa;font-size:.85rem}
+</style>
+</head>
+<body>
+<h1>npub全部言えるかなゲーム</h1>
+<p>自分のnpubを、最初から最後まで声に出して読み上げよう。速さと正確さで評価します。</p>
+
+<button id="btnNip07">NIP-07でnpub取得</button>
+<button id="btnDemo">お試しnpubで遊ぶ</button>
+<p><input id="manual" placeholder="npub1... を貼ってもOK"></p>
+<button id="btnManual">貼ったnpubを使う</button>
+
+<div id="npub">（npub未取得）</div>
+<div id="hint"></div>
+<p id="status"></p>
+<p>聞き取り: <span id="heard"></span></p>
+
+<button id="btnStart" disabled>スタート（マイクON）</button>
+<button id="btnStop" disabled>やめる</button>
+<button id="btnPost" disabled>結果をnostrに投稿</button>
+
+<div id="result"></div>
+<p class="small">音声認識: chibi-asr-v2（ブラウザ内で動作、音声はサーバーに送られません）。初回はモデル約30MBの読み込みがあります。マイクはHTTPSまたはlocalhostで使えます。</p>
+
+<script type="module">
+import { load } from "https://cdn.jsdelivr.net/npm/chibi-runtime@0.8.0/js/asr-v2.mjs";
+
+// ---------- bech32 (npub encode) ----------
+const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+function bech32Polymod(values){
+  const GEN=[0x3b6a57b2,0x26508e6d,0x1ea119fa,0x3d4233dd,0x2a1462b3];
+  let chk=1;
+  for(const v of values){
+    const b=chk>>25; chk=((chk&0x1ffffff)<<5)^v;
+    for(let i=0;i<5;i++) if((b>>i)&1) chk^=GEN[i];
+  }
+  return chk;
+}
+function hrpExpand(hrp){
+  const ret=[];
+  for(const c of hrp) ret.push(c.charCodeAt(0)>>5);
+  ret.push(0);
+  for(const c of hrp) ret.push(c.charCodeAt(0)&31);
+  return ret;
+}
+function convertBits(data,from,to,pad){
+  let acc=0,bits=0; const ret=[]; const maxv=(1<<to)-1;
+  for(const v of data){
+    acc=(acc<<from)|v; bits+=from;
+    while(bits>=to){ bits-=to; ret.push((acc>>bits)&maxv); }
+  }
+  if(pad && bits>0) ret.push((acc<<(to-bits))&maxv);
+  return ret;
+}
+function npubFromHex(hex){
+  const bytes=[];
+  for(let i=0;i<hex.length;i+=2) bytes.push(parseInt(hex.substr(i,2),16));
+  const data=convertBits(bytes,8,5,true);
+  const values=hrpExpand("npub").concat(data).concat([0,0,0,0,0,0]);
+  const polymod=bech32Polymod(values)^1;
+  const checksum=[];
+  for(let i=0;i<6;i++) checksum.push((polymod>>(5*(5-i)))&31);
+  return "npub1"+data.concat(checksum).map(d=>CHARSET[d]).join("");
+}
+
+// ---------- 読み辞書: 認識テキスト -> 文字 ----------
+const READINGS = {
+  q:["きゅー","キュー","q"], p:["ぴー","ピー","p"], z:["ぜっと","ゼット","ずぃー","z"],
+  r:["あーる","アール","r"], y:["わい","ワイ","y"], "9":["きゅう","キュウ","九","9"],
+  x:["えっくす","エックス","x"], "8":["はち","ハチ","八","8"], g:["じー","ジー","g"],
+  f:["えふ","エフ","f"], "2":["に","ニ","二","2"], t:["てぃー","ティー","t"],
+  v:["ぶい","ブイ","v"], d:["でぃー","ディー","d"], w:["だぶりゅー","ダブリュー","w"],
+  "0":["ぜろ","ゼロ","零","0","れい","レイ"], s:["えす","エス","s"], "3":["さん","サン","三","3"],
+  j:["じぇい","ジェイ","j"], n:["えぬ","エヌ","n"], "5":["ご","ゴ","五","5"],
+  "4":["よん","ヨン","四","4","し","シ"], k:["けー","ケー","k"], h:["えいち","エイチ","h"],
+  c:["しー","シー","c"], e:["いー","イー","e"], "6":["ろく","ロク","六","6"],
+  m:["えむ","エム","m"], u:["ゆー","ユー","u"], a:["えー","エー","a"],
+  "7":["なな","ナナ","七","7","しち","シチ"], l:["える","エル","l"],
+  b:["びー","ビー","b"], "1":["いち","イチ","一","1"],
+};
+// 長い読みから優先して照合
+const TOKENS = [];
+for(const [ch,reads] of Object.entries(READINGS))
+  for(const r of reads) TOKENS.push([r,ch]);
+TOKENS.sort((a,b)=>b[0].length-a[0].length);
+
+function normalize(s){
+  return s.toLowerCase().replace(/[\s、。,.!?！？・ー\-]/g,m=>m==="ー"?"ー":"");
+}
+// 認識テキストを文字列に変換（読めない部分は飛ばす）
+function parseHeard(text){
+  const s = normalize(text);
+  let i=0, out="";
+  while(i<s.length){
+    let hit=null;
+    for(const [r,ch] of TOKENS){
+      if(s.startsWith(r,i)){ hit=[r,ch]; break; }
+    }
+    if(hit){ out+=hit[1]; i+=hit[0].length; }
+    else i++;
+  }
+  return out;
+}
+
+// ---------- ゲーム状態 ----------
+let npub="", pos=0, mistakes=0, startTime=0, prefixTime=0, endTime=0;
+let playing=false, recognizer=null, stream=null, audioCtx=null, micStream=null, processor=null;
+let heardChars="", resultText="";
+
+const $=id=>document.getElementById(id);
+function setStatus(t){ $("status").textContent=t; }
+
+function render(){
+  if(!npub){ $("npub").textContent="（npub未取得）"; $("hint").textContent=""; return; }
+  let html="";
+  for(let i=0;i<npub.length;i++){
+    const cls = i<pos ? (judged[i]?"done":"bad") : (i===pos?"cur":"");
+    html+=`<span class="${cls}">${npub[i]}</span>`;
+  }
+  $("npub").innerHTML=html;
+  if(pos<npub.length){
+    const ch=npub[pos];
+    $("hint").textContent = pos<5
+      ? "「えぬぱぶいち」と一気に！"
+      : `次は「${ch}」（${READINGS[ch][0]}）`;
+  } else $("hint").textContent="";
+}
+let judged=[];
+
+function setNpub(v){
+  v=v.trim().toLowerCase();
+  if(!/^npub1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$/.test(v)){
+    setStatus("npubの形が正しくありません（npub1 + 58文字）"); return;
+  }
+  npub=v; pos=0; mistakes=0; judged=[]; heardChars="";
+  $("heard").textContent=""; $("result").style.display="none";
+  $("btnStart").disabled=false; $("btnPost").disabled=true;
+  setStatus("npub取得OK。スタートでマイクを許可してください。");
+  render();
+}
+
+$("btnNip07").onclick=async()=>{
+  if(!window.nostr){ setStatus("NIP-07拡張が見つかりません。nos2x / Alby等を入れてください。"); return; }
+  try{
+    const hex=await window.nostr.getPublicKey();
+    setNpub(npubFromHex(hex));
+  }catch(e){ setStatus("取得に失敗: "+e.message); }
+};
+$("btnDemo").onclick=()=>setNpub("npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq".slice(0,63));
+$("btnManual").onclick=()=>setNpub($("manual").value);
+
+// ---------- 音声入力 ----------
+function downsample(input, inRate, outRate){
+  if(inRate===outRate) return input;
+  const ratio=inRate/outRate, outLen=Math.floor(input.length/ratio);
+  const out=new Float32Array(outLen);
+  for(let i=0;i<outLen;i++){
+    const start=Math.floor(i*ratio), end=Math.floor((i+1)*ratio);
+    let sum=0; for(let j=start;j<end;j++) sum+=input[j];
+    out[i]=sum/Math.max(1,end-start);
+  }
+  return out;
+}
+
+async function startGame(){
+  if(!npub) return;
+  $("btnStart").disabled=true;
+  try{
+    if(!recognizer){
+      setStatus("音声認識モデル読み込み中…（初回は約30MB）");
+      recognizer=await load("chibi-asr-v2");
+    }
+    micStream=await navigator.mediaDevices.getUserMedia({audio:true});
+  }catch(e){
+    setStatus("開始できません: "+e.message);
+    $("btnStart").disabled=false; return;
+  }
+  pos=0; mistakes=0; judged=[]; heardChars=""; prefixTime=0; endTime=0;
+  $("heard").textContent=""; $("result").style.display="none"; $("btnPost").disabled=true;
+  const words=[...new Set(Object.values(READINGS).flat().filter(r=>r.length>1))];
+  stream=recognizer.stream({beam:8, words, fillers:false});
+  audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  const src=audioCtx.createMediaStreamSource(micStream);
+  processor=audioCtx.createScriptProcessor(4096,1,1);
+  let started=false;
+  processor.onaudioprocess=e=>{
+    const input=e.inputBuffer.getChannelData(0);
+    // 音声ピークで計測開始
+    if(!started){
+      let peak=0; for(const v of input) peak=Math.max(peak,Math.abs(v));
+      if(peak>0.08){ started=true; startTime=performance.now(); setStatus("計測中…読み上げてください"); }
+      else return;
+    }
+    const samples=downsample(input,audioCtx.sampleRate,16000);
+    for(const text of stream.accept(samples)) onHeard(text);
+  };
+  src.connect(processor); processor.connect(audioCtx.destination);
+  playing=true;
+  $("btnStop").disabled=false;
+  setStatus("マイクON。「えぬぱぶいち」からどうぞ（最初の声で計測開始）");
+  render();
+}
+
+function onHeard(text){
+  if(!playing) return;
+  $("heard").textContent=text;
+  const chars=parseHeard(text);
+  // 途中テキストは伸びたり変わったりするので、確定分だけ進める:
+  // 前回より長くなった分を新しい入力として扱う
+  if(chars.length>heardChars.length){
+    const fresh=chars.slice(heardChars.length);
+    heardChars=chars;
+    for(const ch of fresh) judge(ch);
+  }
+}
+
+function judge(ch){
+  if(pos>=npub.length) return;
+  const ok = ch===npub[pos];
+  judged[pos]=ok;
+  if(!ok) mistakes++;
+  pos++;
+  if(pos===5) prefixTime=performance.now();
+  render();
+  if(pos>=npub.length) finish();
+}
+
+function stopAudio(){
+  playing=false;
+  if(processor) processor.disconnect();
+  if(audioCtx) audioCtx.close();
+  if(micStream) micStream.getTracks().forEach(t=>t.stop());
+  processor=audioCtx=micStream=null;
+  $("btnStop").disabled=true; $("btnStart").disabled=false;
+}
+
+function finish(){
+  endTime=performance.now();
+  if(stream){ try{ onHeardFinal(stream.finish()); }catch(e){} stream=null; }
+  stopAudio();
+  const sec=(endTime-startTime)/1000;
+  const prefixSec=prefixTime?(prefixTime-startTime)/1000:0;
+  const correct=npub.length-mistakes;
+  const acc=correct/npub.length;
+  let rank, comment;
+  if(mistakes===0 && sec<30){ rank="S"; comment="全部言えた！しかも速い！"; }
+  else if(mistakes===0){ rank="A"; comment="全部言えた！"; }
+  else if(acc>=0.9){ rank="B"; comment="ほぼ全部言えた！"; }
+  else if(acc>=0.7){ rank="C"; comment="だいぶ言えた！"; }
+  else { rank="D"; comment="npubは手強い…"; }
+  const bonus = (prefixSec>0 && prefixSec<=1.0) ? "「えぬぱぶいち」1秒切りボーナス！" : "";
+  resultText=
+`npub全部言えるかなゲーム 結果
+ランク: ${rank}（${comment}）
+タイム: ${sec.toFixed(2)}秒
+正確さ: ${correct}/${npub.length}文字（間違い${mistakes}）
+「えぬぱぶいち」: ${prefixSec?prefixSec.toFixed(2)+"秒":"-"} ${bonus}
+#npub全部言えるかな`;
+  $("result").textContent=resultText;
+  $("result").style.display="block";
+  $("btnPost").disabled=false;
+  setStatus("終了！");
+  render();
+}
+function onHeardFinal(text){ if(text) $("heard").textContent=text; }
+
+$("btnStart").onclick=startGame;
+$("btnStop").onclick=()=>{ stopAudio(); setStatus("中断しました"); };
+
+// ---------- nostr投稿 (NIP-07 + relay) ----------
+$("btnPost").onclick=async()=>{
+  if(!window.nostr){ setStatus("投稿にはNIP-07拡張が必要です"); return; }
+  try{
+    const pubkey=await window.nostr.getPublicKey();
+    const event=await window.nostr.signEvent({
+      kind:1, pubkey, created_at:Math.floor(Date.now()/1000),
+      tags:[["t","npub全部言えるかな"]], content:resultText,
+    });
+    const relays=["wss://relay.damus.io","wss://nos.lol","wss://relay.nostr.band"];
+    let ok=0;
+    await Promise.all(relays.map(url=>new Promise(res=>{
+      const ws=new WebSocket(url);
+      const timer=setTimeout(()=>{ws.close();res();},5000);
+      ws.onopen=()=>ws.send(JSON.stringify(["EVENT",event]));
+      ws.onmessage=m=>{
+        try{
+          const d=JSON.parse(m.data);
+          if(d[0]==="OK"&&d[1]===event.id){ if(d[2]) ok++; clearTimeout(timer); ws.close(); res(); }
+        }catch(e){}
+      };
+      ws.onerror=()=>{clearTimeout(timer);res();};
+    })));
+    setStatus(ok>0?`投稿しました（${ok}リレー）`:"投稿できませんでした（リレー応答なし）");
+  }catch(e){ setStatus("投稿失敗: "+e.message); }
+};
+
+render();
+</script>
+</body>
+</html>
