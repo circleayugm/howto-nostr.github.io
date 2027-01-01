@@ -37,6 +37,7 @@
 <p id="status"></p>
 <p>聞き取り: <span id="heard"></span></p>
 
+<div id="timer" style="text-align:center;font-size:2rem;font-family:monospace;margin:8px 0">0.00</div>
 <button id="btnStart" disabled>スタート（マイクON）</button>
 <button id="btnPass" style="display:none;background:#b45309">パス！</button>
 <button id="btnPost" disabled>結果をnostrに投稿</button>
@@ -128,7 +129,7 @@ function parseHeard(text){
 // ---------- ゲーム状態 ----------
 let npub="", pos=0, mistakes=0, startTime=0, prefixTime=0, endTime=0;
 let playing=false, recognizer=null, stream=null, audioCtx=null, micStream=null, processor=null;
-let heardChars="", resultText="", mistakesAtPos=0, stuckSince=0, passTimer=null;
+let heardChars="", resultText="", mistakesAtPos=0, stuckSince=0, passTimer=null, timerInt=null;
 
 const $=id=>document.getElementById(id);
 function setStatus(t){ $("status").textContent=t; }
@@ -203,15 +204,8 @@ async function startGame(){
   audioCtx=new (window.AudioContext||window.webkitAudioContext)();
   const src=audioCtx.createMediaStreamSource(micStream);
   processor=audioCtx.createScriptProcessor(4096,1,1);
-  let started=false;
   processor.onaudioprocess=e=>{
     const input=e.inputBuffer.getChannelData(0);
-    // 音声ピークで計測開始
-    if(!started){
-      let peak=0; for(const v of input) peak=Math.max(peak,Math.abs(v));
-      if(peak>0.08){ started=true; startTime=performance.now(); setStatus("計測中…読み上げてください"); }
-      else return;
-    }
     const samples=downsample(input,audioCtx.sampleRate,16000);
     for(const text of stream.accept(samples)) onHeard(text);
   };
@@ -220,7 +214,10 @@ async function startGame(){
   clearInterval(passTimer);
   passTimer=setInterval(()=>{ if(playing && pos<npub.length && performance.now()-stuckSince>=10000) showPass(); },500);
   $("btnStop").disabled=false;
-  setStatus("マイクON。「えぬぱぶいち」からどうぞ（最初の声で計測開始）");
+  startTime=performance.now();
+  clearInterval(timerInt);
+  timerInt=setInterval(()=>{ $("timer").textContent=((performance.now()-startTime)/1000).toFixed(2); },50);
+  setStatus("計測中…読み上げてください");
   render();
 }
 
@@ -268,7 +265,7 @@ function doPass(){
 
 function stopAudio(){
   playing=false;
-  clearInterval(passTimer);
+  clearInterval(passTimer); clearInterval(timerInt);
   $("btnPass").style.display="none";
   if(processor) processor.disconnect();
   if(audioCtx) audioCtx.close();
@@ -298,7 +295,7 @@ function finish(){
 タイム: ${sec.toFixed(2)}秒
 正確さ: ${correct}/${npub.length}文字（間違い${mistakes}）
 「えぬぱぶいち」: ${prefixSec?prefixSec.toFixed(2)+"秒":"-"} ${bonus}
-#npub全部言えるかな`;
+#npub全部言えるかな\nhttps://howto-nostr.info/Call_npub1/index.html`;
   $("result").textContent=resultText;
   $("result").style.display="block";
   $("btnPost").disabled=false;
