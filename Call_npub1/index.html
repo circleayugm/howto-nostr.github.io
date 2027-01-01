@@ -103,6 +103,7 @@ const READINGS = {
 const TOKENS = [];
 for(const [ch,reads] of Object.entries(READINGS))
   for(const r of reads) TOKENS.push([r,ch]);
+TOKENS.push(["えぬぱぶいち","npub1"],["エヌパブイチ","npub1"],["ぱぶいち","pub1"],["パブイチ","pub1"],["ぱぶ","pub"],["パブ","pub"]);
 TOKENS.sort((a,b)=>b[0].length-a[0].length);
 
 function normalize(s){
@@ -141,9 +142,7 @@ function render(){
   $("npub").innerHTML=html;
   if(pos<npub.length){
     const ch=npub[pos];
-    $("hint").textContent = pos<5
-      ? "「えぬぱぶいち」と一気に！"
-      : `次は「${ch}」（${READINGS[ch][0]}）`;
+    $("hint").textContent = `次は「${ch}」（${READINGS[ch][0]}）`;
   } else $("hint").textContent="";
 }
 let judged=[];
